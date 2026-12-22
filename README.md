@@ -16,6 +16,6 @@ Then open http://localhost:8000
 
 ## Level format
 See DESIGN.md — levels are string arrays in src/levels.js (one char per tile). Legend:
-`#` stone, `=` wood, `D` dirt, `T` grass, `P` spawn, `G` goal, `C` coin, `g` goblin, `b` bat, `^` spikes, space/`.` empty.
+`#` stone, `=` wood, `D` dirt, `T` grass, `P` spawn, `G` goal, `C` coin, `g` goblin, `b` bat, `^` spikes, `*` torch, space/`.` empty.
 
 See STATUS.md for current build status.

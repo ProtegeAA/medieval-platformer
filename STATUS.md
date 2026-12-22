@@ -1,16 +1,21 @@
 # STATUS
 
 ## Done
-- Phase 1: DESIGN.md, HTML/CSS shell, placeholder JS modules (config, sprites, levels, entities, physics, render, main), STATUS.md — all in medieval-platformer/.
+- Phase 1: DESIGN.md, HTML/CSS shell, JS modules, repo.
+- Phase 2: fixed-timestep loop, camera, coyote jump, axis-separated collision, HUD, pause/restart, title screen.
+- Phase 3: Castle Approach (100x15), goblins/bats/coins/spikes/pits, 3 lives / 5 HP, goal + score.
+- Phase 4: NES pixel-map sprites & tiles (baked), parallax hills + castle silhouette, square SFX, integer canvas scale.
 
 ## Next
-- Phase 2: core engine — fixed-timestep loop, camera, player movement + coyote time, axis-separated tile collision, HUD (lives, 5-hit health bar, score, level name), pause/restart.
+- Playtest Level 1; do not add Level 2 until this one is approved.
 
 ## Known issues
-- None yet. Placeholders are intentionally not playable.
+- Spikes are solid floors (DESIGN updated) so they work as a walkway trap rather than a pit-through tile.
+- No CRT shader (frame/border only).
+- SFX is WebAudio squares — fine in-browser, silent until first keypress.
 
 ## How to run / playtest
 From inside medieval-platformer/:
   python3 -m http.server 8000
 Then open http://localhost:8000
-(Phase 1: game is a shell only — no gameplay yet.)
+Press Space on the title card. Arrows/AD move, Space/W jump, J/X/Z sword, P pause, R restart.

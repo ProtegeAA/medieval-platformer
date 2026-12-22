@@ -32,7 +32,8 @@ Levels live in `src/levels.js` as data. Each level is:
 - `C` coin (empty tile, collectible)
 - `g` goblin spawn (enemy, ground patrol)
 - `b` bat spawn (enemy, flying sine patrol)
-- `^` spikes (hazard, not solid — touching damages)
+- `^` spikes (solid hazard floor — standing on them damages)
+- `*` torch (empty decorative tile, flickers)
 - ` ` or `.` empty
 
 Levels are built on a fixed grid; row count = level height in tiles. Camera follows player horizontally (and vertically if levels exceed 15 tiles tall).
