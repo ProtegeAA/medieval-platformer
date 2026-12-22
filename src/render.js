@@ -1,7 +1,9 @@
-// src/render.js — parallax background, tiles, entities, HUD, screens.
+// src/render.js — themed parallax, tiles, entities, HUD, screens.
 
 import { VIEW_W, VIEW_H, TILE, PALETTE, MAX_HEALTH } from './config.js';
+import { LEVELS } from './levels.js';
 import { drawTile, drawPlayer, drawGoblin, drawBat, drawCoin, drawGate } from './sprites.js';
+import { drawBackdrop } from './themes.js';
 
 export function fitCanvas(canvas) {
   const hint = 56;
@@ -12,70 +14,11 @@ export function fitCanvas(canvas) {
   canvas.style.height = `${VIEW_H * s}px`;
 }
 
-function wrap(x, period) {
-  return ((x % period) + period) % period;
-}
-
-function hill(ctx, x, base, w, h, color) {
-  ctx.fillStyle = color;
-  ctx.fillRect(x, base - h, w, h);
-  ctx.fillRect(x + 10, base - h - 10, Math.max(8, w - 20), 10);
-  ctx.fillRect(x + 22, base - h - 18, Math.max(6, w - 44), 8);
-}
-
-function drawParallax(ctx, camX, frame) {
-  const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-  sky.addColorStop(0, PALETTE.skyTop);
-  sky.addColorStop(0.55, PALETTE.skyBot);
-  sky.addColorStop(1, '#c8f0d8');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-
-  // far hills
-  const far = wrap(camX * 0.18, 220);
-  ctx.fillStyle = PALETTE.hillFar;
-  for (let i = -1; i < 4; i++) {
-    hill(ctx, i * 220 - far, 168, 140, 36, PALETTE.hillFar);
-  }
-
-  // near hills
-  const near = wrap(camX * 0.38, 180);
-  for (let i = -1; i < 5; i++) {
-    hill(ctx, i * 180 - near + 30, 188, 110, 28, PALETTE.hillNear);
-  }
-
-  // castle silhouette, slow parallax, sits toward the right of the world
-  const cx = 210 - camX * 0.12;
-  ctx.fillStyle = PALETTE.castle;
-  ctx.fillRect(cx, 118, 70, 70);
-  ctx.fillRect(cx - 8, 148, 16, 40);
-  ctx.fillRect(cx + 62, 140, 18, 48);
-  ctx.fillRect(cx + 18, 98, 16, 20);
-  ctx.fillRect(cx + 42, 102, 14, 16);
-  ctx.fillRect(cx + 20, 88, 12, 10);
-  ctx.fillRect(cx + 44, 90, 10, 12);
-  // merlons
-  for (let i = 0; i < 6; i++) {
-    ctx.fillRect(cx + 4 + i * 12, 110, 7, 8);
-  }
-  ctx.fillStyle = '#1a1424';
-  ctx.fillRect(cx + 28, 150, 14, 38);
-  ctx.fillRect(cx + 10, 128, 8, 8);
-  ctx.fillRect(cx + 50, 128, 8, 8);
-
-  // ground fade strip so tiles meet bg
-  ctx.fillStyle = '#2a6030';
-  ctx.fillRect(0, 210, VIEW_W, 30);
-
-  void frame;
-}
-
 function drawHud(ctx, game) {
   ctx.fillStyle = 'rgba(12, 8, 18, 0.82)';
   ctx.fillRect(0, 0, VIEW_W, 16);
 
   const p = game.player;
-  // lives as mini knight pips
   ctx.fillStyle = PALETTE.hudText;
   ctx.font = '8px monospace';
   ctx.textBaseline = 'top';
@@ -104,7 +47,8 @@ function drawHud(ctx, game) {
   ctx.fillText(`${mm}:${ss}`, 160, 4);
 
   ctx.fillStyle = '#c8b890';
-  ctx.fillText(game.level.name, 196, 4);
+  const n = (game.index | 0) + 1;
+  ctx.fillText(`${game.level.short} ${n}/${LEVELS.length}`, 196, 4);
 }
 
 function centerText(ctx, text, y, color, size = 12) {
@@ -133,8 +77,9 @@ export function render(ctx, game) {
   const camY = game.camY || 0;
   const frame = game.frame | 0;
   const level = game.level;
+  const theme = level.theme || 'approach';
 
-  drawParallax(ctx, camX, frame);
+  drawBackdrop(ctx, theme, camX, frame);
 
   ctx.save();
   ctx.translate(-Math.floor(camX), -Math.floor(camY));
@@ -149,20 +94,20 @@ export function render(ctx, game) {
     for (let tx = tx0; tx <= tx1; tx++) {
       const ch = row[tx];
       if (ch === '.' || ch === ' ') continue;
-      drawTile(ctx, ch, tx * TILE, ty * TILE, frame);
+      drawTile(ctx, ch, tx * TILE, ty * TILE, frame, theme);
     }
   }
 
   const g = level.goal;
-  drawGate(ctx, g.x, g.y);
+  drawGate(ctx, g.x, g.y, theme);
 
   for (const c of game.coins) {
-    if (!c.dead) drawCoin(ctx, c, frame);
+    if (!c.dead) drawCoin(ctx, c, frame, theme);
   }
   for (const e of game.enemies) {
     if (e.dead) continue;
-    if (e.type === 'bat') drawBat(ctx, e, frame);
-    else drawGoblin(ctx, e, frame);
+    if (e.type === 'bat') drawBat(ctx, e, frame, theme);
+    else drawGoblin(ctx, e, frame, theme);
   }
 
   const p = game.player;
@@ -173,15 +118,16 @@ export function render(ctx, game) {
   drawHud(ctx, game);
 
   if (game.state === 'title') {
-    overlay(ctx, 'CASTLE APPROACH', ['A NES-STYLE KNIGHT CRAWL', 'PRESS SPACE TO START']);
+    overlay(ctx, 'MEDIEVAL KNIGHT', ['A NES-STYLE SIX-LEVEL CRAWL', 'PRESS SPACE TO START']);
   } else if (game.state === 'pause') {
-    overlay(ctx, 'PAUSED', ['P / ESC TO RESUME', 'R TO RESTART']);
+    overlay(ctx, 'PAUSED', ['P / ESC TO RESUME', 'R RETRIES THIS LEVEL']);
   } else if (game.state === 'win') {
     const t = Math.floor(game.time);
-    overlay(ctx, 'LEVEL COMPLETE', [
+    const last = game.index >= LEVELS.length - 1;
+    overlay(ctx, last ? 'QUEST COMPLETE' : 'LEVEL COMPLETE', [
       `SCORE ${String(game.score).padStart(6, '0')}`,
       `TIME ${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`,
-      'R TO PLAY AGAIN',
+      last ? 'SPACE TO TITLE' : 'SPACE FOR NEXT LEVEL',
     ]);
   } else if (game.state === 'over') {
     overlay(ctx, 'GAME OVER', [`SCORE ${String(game.score).padStart(6, '0')}`, 'R TO RESTART']);

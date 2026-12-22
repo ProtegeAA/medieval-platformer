@@ -81,26 +81,32 @@ function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
 
-function loadLevel(index) {
+function loadLevel(index, carry = null) {
   const parsed = parseLevel(LEVELS[index]);
   const player = new Player(parsed.spawn.x, parsed.spawn.y);
-  const coins = parsed.coins.map((c) => new Coin(c.x, c.y));
-  const enemies = parsed.enemies.map((e) =>
-    e.kind === 'bat' ? new Bat(e.x, e.y) : new Goblin(e.x, e.y),
-  );
+  if (carry) {
+    player.lives = carry.lives;
+    player.health = MAX_HEALTH;
+  }
   return {
     index,
     level: parsed,
     player,
-    coins,
-    enemies,
-    score: 0,
+    coins: parsed.coins.map((c) => new Coin(c.x, c.y)),
+    enemies: parsed.enemies.map((e) =>
+      e.kind === 'bat' ? new Bat(e.x, e.y) : new Goblin(e.x, e.y),
+    ),
+    score: carry ? carry.score : 0,
     time: 0,
     frame: 0,
     camX: 0,
     camY: 0,
-    state: STATE.TITLE,
+    state: carry ? STATE.PLAY : STATE.TITLE,
   };
+}
+
+function snapshot() {
+  return { score: game.score, lives: game.player.lives };
 }
 
 let game = loadLevel(0);
@@ -153,8 +159,11 @@ function update(dt) {
   const p = game.player;
 
   if (input.restart && game.state !== STATE.TITLE) {
-    game = loadLevel(0);
-    game.state = STATE.PLAY;
+    if (game.state === STATE.PLAY || game.state === STATE.PAUSE) {
+      game = loadLevel(game.index, snapshot());
+    } else {
+      game = loadLevel(0);
+    }
     snapCamera();
     pressed.clear();
     return;
@@ -169,7 +178,20 @@ function update(dt) {
     return;
   }
 
-  if (game.state === STATE.OVER || game.state === STATE.WIN) {
+  if (game.state === STATE.OVER) {
+    pressed.clear();
+    return;
+  }
+
+  if (game.state === STATE.WIN) {
+    if (input.start || input.jumpPressed) {
+      if (game.index < LEVELS.length - 1) {
+        game = loadLevel(game.index + 1, snapshot());
+      } else {
+        game = loadLevel(0);
+      }
+      snapCamera();
+    }
     pressed.clear();
     return;
   }

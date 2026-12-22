@@ -5,18 +5,31 @@
 - Jump: Space / W / Arrow Up (hold for slightly higher jump, coyote time ~6 frames)
 - Attack (sword): J / X / Z (short cooldown)
 - Pause: P / Esc
-- Restart: R
+- Retry current level (keep score + lives): R during play
+- Full restart (title): R on Game Over / Quest Complete
 
 ## Resolution & rendering
-- Internal resolution: 256x240 (NES-style), scaled up with integer scaling (x3 or x4), `image-rendering: pixelated`.
+- Internal resolution: 256x240 (NES-style), scaled up with integer scaling (x3 = 768x720), `image-rendering: pixelated`.
 - Tile size: 16x16 pixels. Canvas: 16x15 tiles.
-- NES-style palette, dithering for ground, simple parallax background (hills + castle silhouette).
+- Six biomes, each with its own palette, tiles, ground/flying enemies, parallax, and goal art (`src/themes.js` + `src/sprites.js`).
+
+## Campaign
+TITLE (first load or full restart) → L1…L6. Score and lives carry between levels. Health refills on each new level. TITLE does not flash between levels.
+
+1. Castle Approach (`approach`) — hills, goblin/bat, castle silhouette
+2. Blackwater Moat (`moat`) — swamp, toad/skeeter, lanterns
+3. Autumn Wood (`forest`) — woods, wolf/owl, jars
+4. Bone Crypt (`crypt`) — vault, skeleton/skull, candles
+5. Night Ramparts (`ramparts`) — night, orc/gargoyle, braziers
+6. Star Spire (`spire`) — aurora, imp/wisp, orbs
 
 ## Level format
 Levels live in `src/levels.js` as data. Each level is:
 ```js
 {
   name: "Castle Approach",
+  short: "APPR",
+  theme: "approach",
   map: [ "....string....", ... ], // one char per tile
   parTime: 120,
 }
@@ -30,39 +43,40 @@ Levels live in `src/levels.js` as data. Each level is:
 - `P` player spawn (empty tile, spawn point)
 - `G` goal gate (empty tile, trigger)
 - `C` coin (empty tile, collectible)
-- `g` goblin spawn (enemy, ground patrol)
-- `b` bat spawn (enemy, flying sine patrol)
+- `g` ground enemy spawn (goblin / toad / wolf / skeleton / orc / imp)
+- `b` flying enemy spawn (bat / skeeter / owl / skull / gargoyle / wisp)
 - `^` spikes (solid hazard floor — standing on them damages)
-- `*` torch (empty decorative tile, flickers)
+- `*` torch / lantern / jar / candle / brazier / orb (empty decorative, flickers)
 - ` ` or `.` empty
 
-Levels are built on a fixed grid; row count = level height in tiles. Camera follows player horizontally (and vertically if levels exceed 15 tiles tall).
+Levels are built on a fixed grid; row count = level height in tiles. Camera follows player horizontally (and vertically if levels exceed 15 tiles tall). Mutate maps by column index — never delete a character from a row.
 
 ## Entities
-- Player (knight): 14x16ish hitbox, run/jump/attack animation frames.
-- Goblin: 16x16, patrols horizontally, reverses at edges/walls. Defeated by sword.
-- Bat: 16x16, flies with sine wave motion, crosses level. Defeated by sword.
+- Player (knight): 10x14 hitbox, run/jump/attack animation frames.
+- Ground enemy: 16x16, patrols horizontally, reverses at edges/walls. Defeated by sword.
+- Flying enemy: 16x16, sine-wave motion. Defeated by sword.
 - Coin: 8x8 bobbing, +100 score.
 
 ## Rules
 - 3 lives, 5-hit health bar.
-- Enemy contact or spikes: -1 health, ~1s invulnerability + flashing.
-- Pit fall: -1 health, respawn at last safe grounded position (within same level segment).
-- Health 0: lose 1 life, health resets to 5, respawn at level start (spawn point).
-- Lives 0: Game Over screen, R to restart from level start (lives reset).
-- Reaching goal: Level Complete screen with score and time.
-- Score: coin +100, goblin +150, bat +200, level complete bonus +500 + time bonus.
+- Enemy contact or spikes: -1 health, 72 frames invulnerability + flashing.
+- Pit fall: -1 health, respawn at last safe grounded position (within same level).
+- Health 0: lose 1 life, health resets to 5, respawn at level start.
+- Lives 0: Game Over, R to title (score/lives reset).
+- Reaching goal: Level Complete, Space for next level (score carries). Last level: Quest Complete.
+- Score: coin +100, ground enemy +150, flyer +200, level complete +500 + time bonus.
 
 ## File responsibilities
 - `index.html` — canvas + minimal shell
 - `styles.css` — layout, pixelated scaling, CRT-ish frame
 - `src/config.js` — constants (resolution, tile size, physics, palette, keys)
-- `src/sprites.js` — pixel-map sprites & tile art, procedural draw functions
-- `src/levels.js` — level data (array of strings + metadata), legend
-- `src/entities.js` — Player, Goblin, Bat, Coin, SwordHitbox classes
+- `src/themes.js` — six palettes + `drawBackdrop`
+- `src/sprites.js` — pixel-map sprites & per-theme tile/enemy/goal art
+- `src/levels.js` — six maps + metadata, `parseLevel`
+- `src/entities.js` — Player, Goblin, Bat, Coin
 - `src/physics.js` — tile collision (axis-separated), movement integration
-- `src/render.js` — parallax bg, tiles, entities, HUD, screens (game over/complete)
+- `src/render.js` — themed bg, tiles, entities, HUD, screens
 - `src/main.js` — game loop (fixed timestep), state machine, input, wiring
 
 ## State machine
-TITLE → PLAYING → PAUSED → (GAME_OVER | LEVEL_COMPLETE) → next level / restart
+TITLE → PLAY ⇄ PAUSED → (GAME_OVER → TITLE | LEVEL_COMPLETE → next PLAY | QUEST_COMPLETE → TITLE)
