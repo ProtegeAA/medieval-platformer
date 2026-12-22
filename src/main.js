@@ -1,50 +1,35 @@
-// src/main.js — game loop (fixed timestep), state machine, input, wiring.
+// src/main.js — campaign loop, dual input, NES SFX, obstacle ticks.
 
 import {
-  VIEW_W,
-  VIEW_H,
-  TILE,
-  FIXED_STEP,
-  KEYS,
-  MAX_HEALTH,
-  INVULN_FRAMES,
-  SCORE_COIN,
-  SCORE_GOBLIN,
-  SCORE_BAT,
-  SCORE_CLEAR,
+  VIEW_W, VIEW_H, TILE, FIXED_STEP, MAX_HEALTH, KEYS, PAD_DEADZONE,
+  SCORE_COIN, SCORE_GOBLIN, SCORE_BAT, SCORE_CLEAR, INVULN_FRAMES,
 } from './config.js';
 import { LEVELS, parseLevel } from './levels.js';
 import {
-  Player,
-  Goblin,
-  Bat,
-  Coin,
-  updatePlayer,
-  updateGoblin,
-  updateBat,
-  updateCoin,
+  Player, Goblin, Bat, Coin, updatePlayer, updateGoblin, updateBat,
 } from './entities.js';
-import { aabbOverlap, touchesHazard } from './physics.js';
+import {
+  tickMovers, tickTraps, tickCrumble, touchesHazard, aabbOverlap, tickVanish, hitBreakables,
+} from './physics.js';
 import { render, fitCanvas } from './render.js';
 import { sfx } from './sprites.js';
 
+const STATE = { TITLE: 'title', PLAY: 'play', PAUSE: 'pause', WIN: 'win', OVER: 'over' };
+
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-ctx.imageSmoothingEnabled = false;
-
-const STATE = {
-  TITLE: 'title',
-  PLAY: 'play',
-  PAUSE: 'pause',
-  WIN: 'win',
-  OVER: 'over',
-};
 
 const down = new Set();
 const pressed = new Set();
+const padPrev = new Map();
 
 window.addEventListener('keydown', (e) => {
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+  if (
+    KEYS.left.includes(e.code) ||
+    KEYS.right.includes(e.code) ||
+    KEYS.jump.includes(e.code) ||
+    e.code === 'Space'
+  ) {
     e.preventDefault();
   }
   if (!down.has(e.code)) pressed.add(e.code);
@@ -56,220 +41,248 @@ window.addEventListener('blur', () => {
   down.clear();
   pressed.clear();
 });
+window.addEventListener('gamepadconnected', () => sfx.unlock());
+window.addEventListener('gamepaddisconnected', () => padPrev.clear());
 
-function held(keys) {
-  return keys.some((k) => down.has(k));
+function held(codes) {
+  return codes.some((c) => down.has(c));
 }
-function just(keys) {
-  return keys.some((k) => pressed.has(k));
+function just(codes) {
+  return codes.some((c) => pressed.has(c));
+}
+
+function pollPad() {
+  const out = {
+    left: false,
+    right: false,
+    jump: false,
+    jumpPressed: false,
+    attackPressed: false,
+    pause: false,
+    restart: false,
+    start: false,
+  };
+  const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    const ax = gp.axes[0] || 0;
+    const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
+    if (ax < -PAD_DEADZONE || b(14)) out.left = true;
+    if (ax > PAD_DEADZONE || b(15)) out.right = true;
+    const a = b(0);
+    const bb = b(1);
+    const x = b(2);
+    const st = b(9);
+    const vw = b(8);
+    const prev = padPrev.get(gp.index) || {};
+    out.jump = out.jump || a;
+    out.jumpPressed = out.jumpPressed || (a && !prev.a);
+    out.attackPressed = out.attackPressed || ((bb && !prev.b) || (x && !prev.x));
+    out.pause = out.pause || (st && !prev.st);
+    out.restart = out.restart || (vw && !prev.vw);
+    out.start = out.start || ((st && !prev.st) || (a && !prev.a));
+    padPrev.set(gp.index, { a, b: bb, x, st, vw });
+    if (a || bb || x || st || vw || out.left || out.right) sfx.unlock();
+  }
+  return out;
 }
 
 function makeInput() {
+  const pad = pollPad();
   return {
-    left: held(KEYS.left),
-    right: held(KEYS.right),
-    jump: held(KEYS.jump),
-    jumpPressed: just(KEYS.jump),
-    attackPressed: just(KEYS.attack),
-    pause: just(KEYS.pause),
-    restart: just(KEYS.restart),
-    start: just(KEYS.start),
+    left: held(KEYS.left) || pad.left,
+    right: held(KEYS.right) || pad.right,
+    jump: held(KEYS.jump) || pad.jump,
+    jumpPressed: just(KEYS.jump) || pad.jumpPressed,
+    attackPressed: just(KEYS.attack) || pad.attackPressed,
+    pause: just(KEYS.pause) || pad.pause,
+    restart: just(KEYS.restart) || pad.restart,
+    start: just(KEYS.start) || pad.start,
   };
 }
 
-function clamp(v, a, b) {
-  return Math.max(a, Math.min(b, v));
+let levelIndex = 0;
+let level = null;
+let player = null;
+let enemies = [];
+let coins = [];
+let state = STATE.TITLE;
+let frame = 0;
+let time = 0;
+let camX = 0;
+let camY = 0;
+let world = { score: 0 };
+
+function snapshot() {
+  return { score: world.score, lives: player ? player.lives : 3 };
+}
+
+function snapCamera() {
+  const maxX = Math.max(0, level.width * TILE - VIEW_W);
+  const maxY = Math.max(0, level.height * TILE - VIEW_H);
+  camX = Math.max(0, Math.min(maxX, player.x + player.w / 2 - VIEW_W / 2));
+  camY = Math.max(0, Math.min(maxY, player.y + player.h / 2 - VIEW_H / 2));
 }
 
 function loadLevel(index, carry = null) {
-  const parsed = parseLevel(LEVELS[index]);
-  const player = new Player(parsed.spawn.x, parsed.spawn.y);
+  levelIndex = index;
+  level = parseLevel(LEVELS[index]);
+  player = new Player(level.spawn.x, level.spawn.y);
   if (carry) {
     player.lives = carry.lives;
     player.health = MAX_HEALTH;
+    world.score = carry.score;
+  } else {
+    world.score = 0;
   }
-  return {
-    index,
-    level: parsed,
-    player,
-    coins: parsed.coins.map((c) => new Coin(c.x, c.y)),
-    enemies: parsed.enemies.map((e) =>
-      e.kind === 'bat' ? new Bat(e.x, e.y) : new Goblin(e.x, e.y),
-    ),
-    score: carry ? carry.score : 0,
-    time: 0,
-    frame: 0,
-    camX: 0,
-    camY: 0,
-    state: carry ? STATE.PLAY : STATE.TITLE,
-  };
-}
-
-function snapshot() {
-  return { score: game.score, lives: game.player.lives };
-}
-
-let game = loadLevel(0);
-
-function snapCamera() {
-  const p = game.player;
-  const maxX = Math.max(0, game.level.width * TILE - VIEW_W);
-  const maxY = Math.max(0, game.level.height * TILE - VIEW_H);
-  game.camX = clamp(p.x + p.w / 2 - VIEW_W / 2, 0, maxX);
-  game.camY = clamp(p.y + p.h / 2 - VIEW_H / 2, 0, maxY);
+  coins = level.coins.map((c) => new Coin(c.x, c.y));
+  enemies = level.enemies.map((e) =>
+    e.kind === 'bat' ? new Bat(e.x, e.y, e.homeY ?? e.y) : new Goblin(e.x, e.y),
+  );
+  time = 0;
+  frame = 0;
+  snapCamera();
+  state = carry ? STATE.PLAY : STATE.TITLE;
 }
 
 function respawnStart() {
-  const p = game.player;
-  p.x = game.level.spawn.x;
-  p.y = game.level.spawn.y;
-  p.vx = 0;
-  p.vy = 0;
-  p.invuln = INVULN_FRAMES;
-  p.safeX = p.x;
-  p.safeY = p.y;
+  player.x = level.spawn.x;
+  player.y = level.spawn.y;
+  player.vx = 0;
+  player.vy = 0;
+  player.invuln = INVULN_FRAMES;
   snapCamera();
 }
 
 function hurt(reason) {
-  const p = game.player;
-  if (reason !== 'pit' && p.invuln > 0) return;
-  p.health -= 1;
-  p.invuln = INVULN_FRAMES;
-  sfx.hit();
+  if (reason !== 'pit' && player.invuln > 0) return;
+  player.health -= 1;
+  sfx.hurt();
+  player.invuln = INVULN_FRAMES;
   if (reason === 'pit') {
-    p.x = p.safeX;
-    p.y = p.safeY;
-    p.vx = 0;
-    p.vy = 0;
+    player.x = player.safeX;
+    player.y = player.safeY;
+    player.vx = 0;
+    player.vy = 0;
   }
-  if (p.health <= 0) {
-    p.lives -= 1;
-    p.health = MAX_HEALTH;
-    if (p.lives <= 0) {
-      game.state = STATE.OVER;
+  if (player.health <= 0) {
+    player.lives -= 1;
+    player.health = MAX_HEALTH;
+    sfx.death();
+    if (player.lives <= 0) {
+      state = STATE.OVER;
       return;
     }
     respawnStart();
   }
 }
 
-function update(dt) {
+function update() {
   const input = makeInput();
-  const p = game.player;
-
-  if (input.restart && game.state !== STATE.TITLE) {
-    if (game.state === STATE.PLAY || game.state === STATE.PAUSE) {
-      game = loadLevel(game.index, snapshot());
-    } else {
-      game = loadLevel(0);
-    }
-    snapCamera();
-    pressed.clear();
-    return;
-  }
-
-  if (game.state === STATE.TITLE) {
+  if (state === STATE.TITLE) {
     if (input.start || input.jumpPressed) {
-      game.state = STATE.PLAY;
+      sfx.blip();
+      state = STATE.PLAY;
     }
-    snapCamera();
     pressed.clear();
     return;
   }
-
-  if (game.state === STATE.OVER) {
+  if (state === STATE.PAUSE) {
+    if (input.pause) {
+      sfx.blip();
+      state = STATE.PLAY;
+    }
+    if (input.restart) {
+      sfx.blip();
+      loadLevel(levelIndex, snapshot());
+      state = STATE.PLAY;
+    }
     pressed.clear();
     return;
   }
-
-  if (game.state === STATE.WIN) {
+  if (state === STATE.WIN) {
     if (input.start || input.jumpPressed) {
-      if (game.index < LEVELS.length - 1) {
-        game = loadLevel(game.index + 1, snapshot());
-      } else {
-        game = loadLevel(0);
-      }
-      snapCamera();
+      sfx.blip();
+      if (levelIndex + 1 < LEVELS.length) loadLevel(levelIndex + 1, snapshot());
+      else loadLevel(0, null);
+    }
+    pressed.clear();
+    return;
+  }
+  if (state === STATE.OVER) {
+    if (input.restart || input.start) {
+      sfx.blip();
+      loadLevel(0, null);
     }
     pressed.clear();
     return;
   }
 
-  if (input.pause && game.state === STATE.PLAY) {
-    game.state = STATE.PAUSE;
+  if (input.pause) {
+    sfx.blip();
+    state = STATE.PAUSE;
     pressed.clear();
     return;
   }
-  if (input.pause && game.state === STATE.PAUSE) {
-    game.state = STATE.PLAY;
+  if (input.restart) {
+    sfx.blip();
+    loadLevel(levelIndex, snapshot());
+    state = STATE.PLAY;
     pressed.clear();
     return;
   }
-  if (game.state === STATE.PAUSE) {
-    pressed.clear();
-    return;
+
+  time += FIXED_STEP;
+  frame += 1;
+  if (input.jumpPressed) sfx.jump();
+  if (input.attackPressed) sfx.slash();
+
+  const ev = updatePlayer(player, input, level, frame);
+  if (ev === 'bump') sfx.bump();
+
+  tickMovers(level);
+  const firedDarts = tickTraps(level);
+  if (firedDarts.length) sfx.dart();
+  for (const d of level.darts) {
+    if (aabbOverlap(player.x, player.y, player.w, player.h, d.x, d.y, d.w, d.h)) hurt('dart');
   }
+  const crumbledKey = tickCrumble(level, player);
+  if (crumbledKey) sfx.crumble();
+  const brokeKey = hitBreakables(player, level);
+  if (brokeKey) sfx.brick();
+  tickVanish(level);
 
-  game.time += dt;
-  game.frame++;
-
-  const ev = updatePlayer(p, input, game.level);
-  if (ev === 'jump') sfx.jump();
-  if (ev === 'attack') sfx.slash();
-
-  if (p.onGround && !touchesHazard(game.level, p.x, p.y, p.w, p.h)) {
-    p.safeX = p.x;
-    p.safeY = p.y;
-  }
-
-  for (const e of game.enemies) {
+  for (const e of enemies) {
     if (e.dead) continue;
-    if (e.type === 'goblin') updateGoblin(e, game.level);
-    else updateBat(e, game.level);
-  }
-  for (const c of game.coins) {
-    if (!c.dead) updateCoin(c);
-  }
-
-  const sword = p.swordBox();
-  for (const e of game.enemies) {
-    if (e.dead) continue;
-    if (sword && aabbOverlap(sword.x, sword.y, sword.w, sword.h, e.x, e.y, e.w, e.h)) {
+    if (e.type === 'bat') updateBat(e, level, frame);
+    else updateGoblin(e, level);
+    const box = player.swordBox();
+    if (box && aabbOverlap(box.x, box.y, box.w, box.h, e.x, e.y, e.w, e.h)) {
       e.dead = true;
-      game.score += e.type === 'bat' ? SCORE_BAT : SCORE_GOBLIN;
-      sfx.hit();
-      continue;
-    }
-    if (p.invuln > 0) continue;
-    if (aabbOverlap(p.x, p.y, p.w, p.h, e.x, e.y, e.w, e.h)) {
+      world.score += e.type === 'bat' ? SCORE_BAT : SCORE_GOBLIN;
+      sfx.enemyHit();
+    } else if (aabbOverlap(player.x, player.y, player.w, player.h, e.x, e.y, e.w, e.h)) {
       hurt('enemy');
     }
   }
 
-  for (const c of game.coins) {
+  for (const c of coins) {
     if (c.dead) continue;
-    if (aabbOverlap(p.x, p.y, p.w, p.h, c.x, c.y, c.w, c.h)) {
+    if (aabbOverlap(player.x, player.y, player.w, player.h, c.x, c.y, c.w, c.h)) {
       c.dead = true;
-      game.score += SCORE_COIN;
+      world.score += SCORE_COIN;
       sfx.coin();
     }
   }
 
-  if (touchesHazard(game.level, p.x, p.y, p.w, p.h)) {
-    hurt('spike');
-  }
+  if (touchesHazard(level, player.x, player.y, player.w, player.h)) hurt('spike');
+  if (player.y > level.height * TILE + 8) hurt('pit');
 
-  if (p.y > game.level.height * TILE + 8) {
-    hurt('pit');
-  }
-
-  const g = game.level.goal;
-  if (aabbOverlap(p.x, p.y, p.w, p.h, g.x, g.y, g.w, g.h)) {
-    const leftover = Math.max(0, game.level.parTime - game.time);
-    game.score += SCORE_CLEAR + Math.floor(leftover * 10);
-    game.state = STATE.WIN;
-    sfx.goal();
+  const g = level.goal;
+  if (g && aabbOverlap(player.x, player.y, player.w, player.h, g.x, g.y, g.w, g.h)) {
+    world.score += SCORE_CLEAR + Math.max(0, Math.floor((level.parTime - time) * 10));
+    state = STATE.WIN;
+    sfx.gate();
   }
 
   snapCamera();
@@ -278,19 +291,32 @@ function update(dt) {
 
 let acc = 0;
 let last = performance.now();
-function frame(now) {
-  const raw = Math.min(0.1, (now - last) / 1000);
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  acc += raw;
+  acc += dt;
   while (acc >= FIXED_STEP) {
-    update(FIXED_STEP);
+    update();
     acc -= FIXED_STEP;
   }
-  render(ctx, game);
-  requestAnimationFrame(frame);
+  render(ctx, {
+    state,
+    level,
+    player,
+    enemies,
+    coins,
+    frame,
+    time,
+    camX,
+    camY,
+    score: world.score,
+    levelIndex,
+    levels: LEVELS.length,
+  });
+  requestAnimationFrame(loop);
 }
 
-snapCamera();
 fitCanvas(canvas);
 window.addEventListener('resize', () => fitCanvas(canvas));
-requestAnimationFrame(frame);
+loadLevel(0);
+requestAnimationFrame(loop);

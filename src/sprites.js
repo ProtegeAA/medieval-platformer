@@ -1319,6 +1319,17 @@ export function drawGate(ctx, x, y, theme = 'approach') {
   blit(ctx, GATES[themeOf(theme)], x, y);
 }
 
+export function drawMover(ctx, m, theme = 'approach') {
+  const T = TILES[themeOf(theme)];
+  const MOVER = T['='];
+  if (MOVER) blit(ctx, MOVER, m.x, m.y);
+}
+
+export function drawDart(ctx, d) {
+  ctx.fillStyle = '#ff4444';
+  ctx.fillRect(d.x, d.y, d.w, d.h);
+}
+
 let ac = null;
 export const sfx = {
   unlock() {
@@ -1346,4 +1357,13 @@ export const sfx = {
   hit() { this.beep(160, 0.14, 0.06); },
   slash() { this.beep(260, 0.05, 0.035); },
   goal() { this.beep(523, 0.12); this.beep(659, 0.16); this.beep(784, 0.22); },
+  blip() { this.beep(660, 0.04, 0.03); },
+  bump() { this.beep(140, 0.08, 0.05); },
+  crumble() { this.beep(200, 0.12, 0.04); this.beep(150, 0.15, 0.03); },
+  brick() { this.beep(180, 0.1, 0.05); this.beep(120, 0.12, 0.04); },
+  dart() { this.beep(1200, 0.03, 0.02); },
+  hurt() { this.beep(100, 0.2, 0.07); },
+  death() { this.beep(80, 0.3, 0.08); this.beep(60, 0.4, 0.06); },
+  enemyHit() { this.beep(300, 0.08, 0.04); },
+  gate() { this.beep(440, 0.15); this.beep(550, 0.2); this.beep(660, 0.25); },
 };

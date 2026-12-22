@@ -1,17 +1,10 @@
 // src/entities.js — Player, Goblin, Bat, Coin + per-frame updates.
 
 import {
-  TILE,
-  GRAVITY,
-  MAX_FALL,
-  MOVE_SPEED,
-  JUMP_VEL,
-  COYOTE_FRAMES,
-  JUMP_BUFFER,
-  ATTACK_FRAMES,
-  ATTACK_COOLDOWN,
-  MAX_HEALTH,
-  MAX_LIVES,
+  TILE, GRAVITY, MAX_FALL, MOVE_SPEED, JUMP_VEL, COYOTE_FRAMES, JUMP_BUFFER,
+  ATTACK_FRAMES, ATTACK_COOLDOWN, MAX_HEALTH, MAX_LIVES, PLAYER_W, PLAYER_H,
+  GOBLIN_W, GOBLIN_H, BAT_W, BAT_H, CRUMBLE_DELAY, VANISH_ON, VANISH_PERIOD,
+  DART_PERIOD, DART_TELEGRAPH, BRICK_HITS,
 } from './config.js';
 import { moveAndCollide, groundAhead } from './physics.js';
 
@@ -22,8 +15,8 @@ export class Player {
     this.y = y;
     this.vx = 0;
     this.vy = 0;
-    this.w = 10;
-    this.h = 14;
+    this.w = PLAYER_W;
+    this.h = PLAYER_H;
     this.facing = 1;
     this.onGround = false;
     this.coyote = 0;
@@ -38,13 +31,15 @@ export class Player {
     this.safeY = y;
     this.hitWall = false;
     this.hitCeiling = false;
+    this.ride = null;
+    this.swingHits = new Set();
   }
 
   swordBox() {
     if (this.attackT <= 0) return null;
-    const w = 12;
-    const h = 8;
-    const y = this.y + 3;
+    const w = 14;
+    const h = 10;
+    const y = this.y + 4;
     const x = this.facing > 0 ? this.x + this.w - 2 : this.x - w + 2;
     return { x, y, w, h };
   }
@@ -57,8 +52,8 @@ export class Goblin {
     this.y = y;
     this.vx = -0.5;
     this.vy = 0;
-    this.w = 12;
-    this.h = 14;
+    this.w = GOBLIN_W;
+    this.h = GOBLIN_H;
     this.facing = -1;
     this.onGround = false;
     this.anim = 0;
@@ -75,8 +70,8 @@ export class Bat {
     this.y = y;
     this.vx = 0.65;
     this.vy = 0;
-    this.w = 14;
-    this.h = 10;
+    this.w = BAT_W;
+    this.h = BAT_H;
     this.minX = x - 48;
     this.maxX = x + 48;
     this.t = Math.random() * Math.PI * 2;
@@ -100,6 +95,13 @@ export class Coin {
 
 export function updatePlayer(p, input, level) {
   let ev = null;
+  if (p.ride) {
+    const dx = p.ride.x - (p.ride.lx ?? p.ride.x);
+    const dy = p.ride.y - (p.ride.ly ?? p.ride.y);
+    p.x += dx;
+    p.y += dy;
+    p.ride = null;
+  }
   if (p.invuln > 0) p.invuln--;
   if (p.attackT > 0) p.attackT--;
   if (p.attackCd > 0) p.attackCd--;
@@ -135,10 +137,14 @@ export function updatePlayer(p, input, level) {
   if (input.attackPressed && p.attackCd <= 0) {
     p.attackT = ATTACK_FRAMES;
     p.attackCd = ATTACK_COOLDOWN;
+    p.swingHits = new Set();
     if (ev !== 'jump') ev = 'attack';
   }
 
   moveAndCollide(p, level);
+  if (p.hitCeiling || (p.hitWall && !p.onGround && p.vy !== 0)) {
+    if (ev !== 'jump' && ev !== 'attack') ev = 'bump';
+  }
   if (p.onGround) {
     p.safeX = p.x;
     p.safeY = p.y;

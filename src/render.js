@@ -1,135 +1,117 @@
-// src/render.js — themed parallax, tiles, entities, HUD, screens.
+// src/render.js — 320×240 camera, HUD, overlays.
 
-import { VIEW_W, VIEW_H, TILE, PALETTE, MAX_HEALTH } from './config.js';
-import { LEVELS } from './levels.js';
-import { drawTile, drawPlayer, drawGoblin, drawBat, drawCoin, drawGate } from './sprites.js';
+import { VIEW_W, VIEW_H, TILE, PALETTE, MAX_HEALTH, CSS_SCALE } from './config.js';
+import {
+  drawTile, drawPlayer, drawGoblin, drawBat, drawCoin, drawGate, drawMover, drawDart,
+} from './sprites.js';
 import { drawBackdrop } from './themes.js';
+import { tickVanish } from './physics.js';
 
 export function fitCanvas(canvas) {
-  const hint = 56;
-  const sw = window.innerWidth - 24;
-  const sh = window.innerHeight - hint;
-  const s = Math.max(1, Math.min(4, Math.floor(sw / VIEW_W), Math.floor(sh / VIEW_H)));
-  canvas.style.width = `${VIEW_W * s}px`;
-  canvas.style.height = `${VIEW_H * s}px`;
+  canvas.style.width = `${VIEW_W * CSS_SCALE}px`;
+  canvas.style.height = `${VIEW_H * CSS_SCALE}px`;
 }
 
-function drawHud(ctx, game) {
-  ctx.fillStyle = 'rgba(12, 8, 18, 0.82)';
+function hud(ctx, game) {
+  ctx.fillStyle = PALETTE.hud;
   ctx.fillRect(0, 0, VIEW_W, 16);
-
-  const p = game.player;
   ctx.fillStyle = PALETTE.hudText;
   ctx.font = '8px monospace';
-  ctx.textBaseline = 'top';
-  ctx.fillText('L', 4, 4);
+  ctx.fillText('L', 4, 11);
   for (let i = 0; i < 3; i++) {
-    ctx.fillStyle = i < p.lives ? '#d8b060' : '#3a3028';
-    ctx.fillRect(14 + i * 8, 4, 6, 8);
-    ctx.fillStyle = i < p.lives ? '#183890' : '#241c20';
-    ctx.fillRect(15 + i * 8, 8, 4, 3);
+    ctx.fillStyle = i < game.player.lives ? '#f8e8c0' : '#3c3428';
+    ctx.fillRect(14 + i * 8, 5, 6, 7);
   }
-
   ctx.fillStyle = PALETTE.hudText;
-  ctx.fillText('HP', 44, 4);
+  ctx.fillText('HP', 44, 11);
   for (let i = 0; i < MAX_HEALTH; i++) {
-    ctx.fillStyle = i < p.health ? PALETTE.health : PALETTE.healthEmpty;
-    ctx.fillRect(60 + i * 8, 5, 7, 6);
+    ctx.fillStyle = i < game.player.health ? PALETTE.health : PALETTE.healthEmpty;
+    ctx.fillRect(60 + i * 8, 5, 6, 7);
   }
-
   ctx.fillStyle = PALETTE.hudText;
-  const score = String(game.score | 0).padStart(6, '0');
-  ctx.fillText(score, 108, 4);
-
-  const t = Math.floor(game.time);
+  ctx.fillText(String(game.score).padStart(6, '0'), 140, 11);
+  const t = Math.max(0, Math.floor(game.time));
   const mm = String(Math.floor(t / 60)).padStart(2, '0');
   const ss = String(t % 60).padStart(2, '0');
-  ctx.fillText(`${mm}:${ss}`, 160, 4);
-
+  ctx.fillText(`${mm}:${ss}`, 196, 11);
+  const short = game.level.short || '';
   ctx.fillStyle = '#c8b890';
-  const n = (game.index | 0) + 1;
-  ctx.fillText(`${game.level.short} ${n}/${LEVELS.length}`, 196, 4);
-}
-
-function centerText(ctx, text, y, color, size = 12) {
-  ctx.fillStyle = color;
-  ctx.font = `${size}px monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(text, VIEW_W / 2, y);
-  ctx.textAlign = 'left';
+  ctx.fillText(`${short} ${game.levelIndex + 1}/${game.levels}`, 244, 11);
 }
 
 function overlay(ctx, title, lines) {
-  ctx.fillStyle = 'rgba(8, 6, 14, 0.62)';
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.72)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  ctx.fillStyle = 'rgba(16, 12, 24, 0.92)';
-  ctx.fillRect(28, 70, VIEW_W - 56, 108);
+  ctx.fillStyle = '#14101a';
+  ctx.fillRect(40, 62, VIEW_W - 80, 116);
   ctx.strokeStyle = '#d8b060';
-  ctx.strokeRect(28.5, 70.5, VIEW_W - 57, 107);
-  centerText(ctx, title, 84, '#f8e8c0', 14);
-  lines.forEach((ln, i) => centerText(ctx, ln, 110 + i * 14, '#c8b890', 8));
+  ctx.strokeRect(40.5, 62.5, VIEW_W - 81, 115);
+  ctx.fillStyle = '#f8e8c0';
+  ctx.font = '14px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(title, VIEW_W / 2, 88);
+  ctx.font = '8px monospace';
+  ctx.fillStyle = '#c8b890';
+  lines.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, 110 + i * 14));
+  ctx.textAlign = 'left';
 }
 
 export function render(ctx, game) {
   ctx.imageSmoothingEnabled = false;
-  const camX = game.camX || 0;
-  const camY = game.camY || 0;
-  const frame = game.frame | 0;
-  const level = game.level;
-  const theme = level.theme || 'approach';
+  const { level, player, enemies, coins, frame, camX, camY, state } = game;
+  if (!level) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    return;
+  }
 
-  drawBackdrop(ctx, theme, camX, frame);
-
+  drawBackdrop(ctx, level.theme, camX, frame);
   ctx.save();
   ctx.translate(-Math.floor(camX), -Math.floor(camY));
 
-  const tx0 = Math.max(0, Math.floor(camX / TILE) - 1);
-  const ty0 = Math.max(0, Math.floor(camY / TILE) - 1);
-  const tx1 = Math.min(level.width - 1, Math.floor((camX + VIEW_W) / TILE) + 1);
-  const ty1 = Math.min(level.height - 1, Math.floor((camY + VIEW_H) / TILE) + 1);
-
-  for (let ty = ty0; ty <= ty1; ty++) {
-    const row = level.tiles[ty];
-    for (let tx = tx0; tx <= tx1; tx++) {
-      const ch = row[tx];
-      if (ch === '.' || ch === ' ') continue;
-      drawTile(ctx, ch, tx * TILE, ty * TILE, frame, theme);
+  const x0 = Math.max(0, Math.floor(camX / TILE) - 1);
+  const x1 = Math.min(level.width, Math.ceil((camX + VIEW_W) / TILE) + 1);
+  const y0 = Math.max(0, Math.floor(camY / TILE) - 1);
+  const y1 = Math.min(level.height, Math.ceil((camY + VIEW_H) / TILE) + 1);
+  for (let ty = y0; ty < y1; ty++) {
+    for (let tx = x0; tx < x1; tx++) {
+      const ch = level.tiles[ty][tx];
+      if (!ch || ch === '.' || ch === ' ') continue;
+      if (ch === 'B' && level.broken.has(`${tx},${ty}`)) continue;
+      if (ch === '~' && level.crumbled.has(`${tx},${ty}`)) continue;
+      if (ch === '%' && level.vanishOff) continue;
+      drawTile(ctx, ch, tx * TILE, ty * TILE, frame, level.theme);
     }
   }
 
-  const g = level.goal;
-  drawGate(ctx, g.x, g.y, theme);
-
-  for (const c of game.coins) {
-    if (!c.dead) drawCoin(ctx, c, frame, theme);
-  }
-  for (const e of game.enemies) {
+  if (level.goal) drawGate(ctx, level.goal.x, level.goal.y, level.theme);
+  for (const m of level.movers) drawMover(ctx, m, level.theme);
+  for (const d of level.darts) drawDart(ctx, d);
+  for (const c of coins) if (!c.dead) drawCoin(ctx, c, frame, level.theme);
+  for (const e of enemies) {
     if (e.dead) continue;
-    if (e.type === 'bat') drawBat(ctx, e, frame, theme);
-    else drawGoblin(ctx, e, frame, theme);
+    if (e.type === 'bat') drawBat(ctx, e, frame, level.theme);
+    else drawGoblin(ctx, e, frame, level.theme);
   }
-
-  const p = game.player;
-  if (game.state !== 'over') drawPlayer(ctx, p, frame);
-
+  if (state !== 'over' && player) drawPlayer(ctx, player, frame);
   ctx.restore();
 
-  drawHud(ctx, game);
+  hud(ctx, game);
 
-  if (game.state === 'title') {
-    overlay(ctx, 'MEDIEVAL KNIGHT', ['A NES-STYLE SIX-LEVEL CRAWL', 'PRESS SPACE TO START']);
-  } else if (game.state === 'pause') {
-    overlay(ctx, 'PAUSED', ['P / ESC TO RESUME', 'R RETRIES THIS LEVEL']);
-  } else if (game.state === 'win') {
-    const t = Math.floor(game.time);
-    const last = game.index >= LEVELS.length - 1;
-    overlay(ctx, last ? 'QUEST COMPLETE' : 'LEVEL COMPLETE', [
-      `SCORE ${String(game.score).padStart(6, '0')}`,
-      `TIME ${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`,
-      last ? 'SPACE TO TITLE' : 'SPACE FOR NEXT LEVEL',
+  if (state === 'title') {
+    overlay(ctx, 'MEDIEVAL KNIGHT', [
+      'A NES-STYLE SIX-LEVEL CRAWL',
+      'KEYBOARD OR XBOX ONE',
+      'PRESS SPACE / A TO START',
     ]);
-  } else if (game.state === 'over') {
-    overlay(ctx, 'GAME OVER', [`SCORE ${String(game.score).padStart(6, '0')}`, 'R TO RESTART']);
+  } else if (state === 'pause') {
+    overlay(ctx, 'PAUSED', ['P / START RESUME', 'R / VIEW RETRY LEVEL']);
+  } else if (state === 'win') {
+    const last = game.levelIndex + 1 >= game.levels;
+    overlay(ctx, last ? 'QUEST COMPLETE' : 'LEVEL COMPLETE', [
+      last ? 'PRESS SPACE / A FOR TITLE' : 'PRESS SPACE / A TO CONTINUE',
+    ]);
+  } else if (state === 'over') {
+    overlay(ctx, 'GAME OVER', ['R / VIEW RESTART']);
   }
 }

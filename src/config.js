@@ -1,10 +1,11 @@
 // src/config.js — resolution, tiles, physics, palette, keys.
 
-export const VIEW_W = 256;
+export const VIEW_W = 320;
 export const VIEW_H = 240;
 export const TILE = 16;
-export const COLS = VIEW_W / TILE; // 16
+export const COLS = VIEW_W / TILE; // 20
 export const ROWS = VIEW_H / TILE; // 15
+export const CSS_SCALE = 3; // 960×720
 
 export const FIXED_STEP = 1 / 60;
 
@@ -16,6 +17,13 @@ export const JUMP_CUT = 0.55;
 export const COYOTE_FRAMES = 6;
 export const JUMP_BUFFER = 6;
 
+export const PLAYER_W = 14;
+export const PLAYER_H = 18;
+export const GOBLIN_W = 16;
+export const GOBLIN_H = 16;
+export const BAT_W = 18;
+export const BAT_H = 14;
+
 export const MAX_HEALTH = 5;
 export const MAX_LIVES = 3;
 export const INVULN_FRAMES = 72;
@@ -26,6 +34,15 @@ export const SCORE_COIN = 100;
 export const SCORE_GOBLIN = 150;
 export const SCORE_BAT = 200;
 export const SCORE_CLEAR = 500;
+
+export const CRUMBLE_DELAY = 24;
+export const VANISH_ON = 90;
+export const VANISH_OFF = 60;
+export const VANISH_PERIOD = VANISH_ON + VANISH_OFF;
+export const DART_PERIOD = 90;
+export const DART_TELEGRAPH = 20;
+export const BRICK_HITS = 2;
+export const PAD_DEADZONE = 0.25;
 
 export const PALETTE = {
   skyTop: '#3cbcfc',

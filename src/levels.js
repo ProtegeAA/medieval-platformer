@@ -202,5 +202,12 @@ export function parseLevel(def) {
     goal,
     coins,
     enemies,
+    broken: new Set(),
+    crumbled: new Set(),
+    movers: [],
+    darts: [],
+    traps: [],
+    vanishOff: false,
+    vanishT: 0,
   };
 }
